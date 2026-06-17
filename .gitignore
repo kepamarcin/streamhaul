@@ -1,0 +1,17 @@
+# deps / build
+node_modules/
+dist/
+src-tauri/target/
+
+# silnik pobierany w runtime
+bin/
+downloads/
+registry.sqlite
+
+# klucze podpisujące - NIGDY do repo
+*.key
+*.key.pub
+
+# system
+.DS_Store
+Thumbs.db

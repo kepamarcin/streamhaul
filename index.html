@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Streamhaul</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <!-- Banner aktualizacji aplikacji (pojawia się, gdy jest nowa wersja na GitHubie) -->
+    <div id="app-update-banner" class="banner hidden">
+      <span id="app-update-text">Dostępna nowa wersja aplikacji.</span>
+      <div class="banner-actions">
+        <button id="app-update-btn" class="btn btn-accent">Aktualizuj</button>
+        <button id="app-update-dismiss" class="btn btn-ghost">Później</button>
+      </div>
+    </div>
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo"></div>
+        <div>
+          <h1>Streamhaul</h1>
+          <span id="app-version" class="muted">v—</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="engine-chip" title="Wersja silnika pobierania">
+          <span class="muted">yt-dlp</span>
+          <span id="ytdlp-version">—</span>
+          <button id="ytdlp-update-btn" class="btn btn-mini" title="Aktualizuj yt-dlp">⟳</button>
+        </div>
+        <button id="check-update-btn" class="btn btn-ghost" title="Sprawdź aktualizacje aplikacji">Sprawdź aktualizacje</button>
+        <button id="theme-toggle" class="btn btn-icon" title="Przełącz motyw">◐</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="download">Pobieranie</button>
+      <button class="tab" data-tab="history">Historia pobrań</button>
+    </nav>
+
+    <main>
+      <div id="tab-download" class="tab-panel">
+      <section class="card">
+        <label class="field-label" for="links">Linki (jeden na linię)</label>
+        <textarea id="links" class="links" rows="4"
+          placeholder="https://www.youtube.com/watch?v=...&#10;https://vimeo.com/..."></textarea>
+
+        <div class="controls">
+          <div class="control">
+            <label for="format">Format</label>
+            <select id="format">
+              <option value="mp4" selected>MP4 (wideo)</option>
+              <option value="webm">WEBM (wideo)</option>
+              <option value="mp3">MP3 (sam dźwięk)</option>
+            </select>
+          </div>
+
+          <div class="control" id="quality-wrap">
+            <label for="quality">Jakość</label>
+            <select id="quality">
+              <option value="best">Najlepsza dostępna</option>
+              <option value="1080" selected>1080p</option>
+              <option value="720">720p</option>
+              <option value="480">480p</option>
+            </select>
+          </div>
+
+          <div class="control control-grow">
+            <label for="outdir">Zapis do</label>
+            <div class="path-row">
+              <input id="outdir" type="text" readonly />
+              <button id="pick-dir-btn" class="btn btn-ghost">Zmień</button>
+            </div>
+          </div>
+
+          <button id="download-btn" class="btn btn-accent btn-download">Pobierz</button>
+        </div>
+
+        <details class="advanced">
+          <summary>Ustawienia zaawansowane (prędkość / odporność)</summary>
+          <div class="adv-grid">
+            <label>Równoległe fragmenty (-N)
+              <input id="concurrency" type="number" min="1" max="32" value="8" />
+            </label>
+            <label class="checkbox">
+              <input id="use-aria2c" type="checkbox" checked />
+              Użyj aria2c, jeśli dostępny (-x16)
+            </label>
+            <label>player_client (fallback, po przecinku)
+              <input id="player-clients" type="text" value="default" />
+            </label>
+            <label class="checkbox">
+              <input id="auto-retry" type="checkbox" checked />
+              Ponów z innym klientem przy niskiej rozdzielczości
+            </label>
+          </div>
+          <p class="muted small">Gdy YouTube się zmieni i dostajesz tylko niską jakość — najpierw zaktualizuj yt-dlp (⟳ u góry), potem ewentualnie wpisz tu np. <code>web_safari,tv,web</code>.</p>
+        </details>
+      </section>
+
+      <section id="active" class="card hidden">
+        <h2>W trakcie</h2>
+        <div id="active-list"></div>
+      </section>
+      </div><!-- /tab-download -->
+
+      <div id="tab-history" class="tab-panel hidden">
+      <section class="card">
+        <div class="card-head">
+          <h2>Historia pobrań</h2>
+          <button id="refresh-history" class="btn btn-ghost btn-mini">Odśwież</button>
+        </div>
+        <div class="table-wrap">
+          <table id="history">
+            <thead>
+              <tr><th>Data</th><th>Tytuł</th><th>Format</th><th>Jakość</th><th>Status</th><th>Plik</th><th></th></tr>
+            </thead>
+            <tbody id="history-body"></tbody>
+          </table>
+        </div>
+      </section>
+      </div><!-- /tab-history -->
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

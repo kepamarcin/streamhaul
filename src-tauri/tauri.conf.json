@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Streamhaul",
+  "version": "0.1.0",
+  "identifier": "com.mkepa.streamhaul",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Streamhaul",
+        "width": 920,
+        "height": 760,
+        "minWidth": 560,
+        "minHeight": 480,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/kepamarcin/streamhaul/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVFNDVENTM1NjlCRjI3MzUKUldRMUo3OXBOZFZGN2hDNmxLK0RNbisvSExpSDd0ang5M0dLQk1MM3BaK2FBM0xTMDV1c1E0SEYK",
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}
