@@ -1,6 +1,6 @@
 name: release
 
-# Uruchamia się po wypchnięciu tagu wersji, np. v0.1.1
+# Uruchamia się po wypchnięciu tagu wersji, np. v0.1.3
 on:
   push:
     tags:
@@ -10,7 +10,24 @@ jobs:
   build:
     permissions:
       contents: write
-    runs-on: windows-latest
+    strategy:
+      # awaria jednej platformy nie ubija pozostałych
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+            rust_targets: x86_64-pc-windows-msvc
+          - platform: windows-latest
+            args: "--target aarch64-pc-windows-msvc"
+            rust_targets: aarch64-pc-windows-msvc
+          - platform: macos-latest
+            args: "--target universal-apple-darwin"
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - platform: ubuntu-22.04
+            args: ""
+            rust_targets: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
 
@@ -20,6 +37,24 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Install Linux system deps
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libxdo-dev \
+            file \
+            build-essential \
+            curl \
+            wget
 
       - name: Install frontend deps
         run: npm ci
@@ -37,5 +72,6 @@ jobs:
           releaseBody: "Automatyczny release. Szczegóły w commitach."
           releaseDraft: false
           prerelease: false
-          # tauri-action sam wygeneruje i wgra latest.json do release'u
+          # tauri-action sam wygeneruje i wgra latest.json (scalając wpisy platform)
           includeUpdaterJson: true
+          args: ${{ matrix.args }}
