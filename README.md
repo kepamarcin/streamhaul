@@ -1,6 +1,6 @@
 # Streamhaul
 
-Lekka aplikacja desktopowa (Windows) do pobierania plików z YouTube i ~1800 innych
+Lekka aplikacja desktopowa (Windows, macOS, Linux) do pobierania plików z YouTube i ~1800 innych
 serwisów. Wklejasz jeden lub wiele linków, wybierasz format i jakość, a aplikacja
 pobiera pliki z maksymalną prędkością i prowadzi rejestr w bazie SQLite.
 
@@ -31,6 +31,13 @@ strumieni i konwersji do mp3 — **ffmpeg**.
 - Windows 10/11 z **WebView2** (jest preinstalowany na Win11 i większości Win10)
 - Zależności systemowe Tauri: zob. https://tauri.app/start/prerequisites/
 
+Budowanie pod inne platformy (w CI robi to automat — patrz niżej):
+- **macOS:** Xcode Command Line Tools; cel uniwersalny wymaga
+  `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
+- **Linux:** zależności Tauri (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`,
+  `librsvg2-dev`, `patchelf`, `build-essential` itd.).
+- **Windows ARM64:** `rustup target add aarch64-pc-windows-msvc`.
+
 `yt-dlp` i `ffmpeg` **nie są potrzebne ręcznie** — aplikacja pobiera je sama przy
 pierwszym uruchomieniu do podkatalogu `bin/`. Dzięki temu sam plik instalacyjny
 pozostaje mały, a ciężki ffmpeg (~80 MB) ląduje obok dopiero po starcie.
@@ -44,7 +51,8 @@ npm install
 npm run tauri dev
 ```
 
-Pierwszy start pobierze `yt-dlp.exe` i `ffmpeg.exe` w tle (chwilę to potrwa).
+Pierwszy start pobierze yt-dlp i ffmpeg w tle (chwilę to potrwa) — wersje właściwe
+dla Twojego systemu i architektury.
 
 ---
 
@@ -163,6 +171,52 @@ streamhaul/
 ├─ .github/workflows/release.yml
 └─ package.json
 ```
+
+---
+
+## Instalacja na poszczególnych platformach (buildy niepodpisane)
+
+Wydania są **niepodpisane** (poza wewnętrznym podpisem updatera). Systemy mogą
+ostrzegać przy pierwszym uruchomieniu — to normalne dla aplikacji bez płatnego
+certyfikatu wydawcy.
+
+- **Windows (x64 i ARM64):** uruchom instalator NSIS. SmartScreen może pokazać
+  „Windows ochronił Twój komputer" → *Więcej informacji* → *Uruchom mimo to*.
+  Na Windows ARM64 yt-dlp działa przez emulację x64 (ffmpeg jest natywny ARM64).
+
+- **macOS (Intel + Apple Silicon, jeden plik universal):** otwórz `.dmg` i przeciągnij
+  aplikację do `Aplikacje`. Przy pierwszym starcie Gatekeeper może blokować
+  („nie można otworzyć / uszkodzona"). Wtedy: **prawy klik na aplikacji → Otwórz**,
+  albo w Terminalu:
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/Streamhaul.app
+  ```
+
+- **Linux (Ubuntu, Kali — x64):**
+  - *AppImage:* nadaj prawa wykonywania i uruchom:
+
+    ```bash
+    chmod +x Streamhaul_*.AppImage
+    ./Streamhaul_*.AppImage
+    ```
+
+  - *`.deb`:* `sudo apt install ./Streamhaul_*.deb` (wymaga `webkit2gtk-4.1`
+    w systemie). Build powstaje na Ubuntu 22.04, więc działa też na Kali (rolling)
+    dzięki zgodności wstecznej; jeśli brakuje webkita, doinstaluj
+    `libwebkit2gtk-4.1-0`.
+
+> Auto-aktualizacja działa na Windows, macOS i Linux (**AppImage**). Pakiety `.deb`
+> aktualizuje się ręcznie (pobierając nowszy z Releases).
+
+### Utrzymanie: binarki ffmpeg na macOS
+
+macOS nie ma oficjalnych statycznych buildów ffmpeg, więc pobieramy je ze źródła
+społecznościowego **osxexperts.net**, którego nazwy plików zawierają numer wersji
+(np. `ffmpeg711arm.zip`, `ffmpeg80intel.zip`). Gdy serwis wypuści nowszą wersję,
+stary link zaczyna zwracać 404 i pobranie ffmpeg na macOS przestaje działać.
+Wtedy zaktualizuj URL-e w funkcji `ffmpeg_url()` w `src-tauri/src/engine.rs`
+na aktualne nazwy z https://www.osxexperts.net (osobny plik dla arm i intel).
 
 ---
 
