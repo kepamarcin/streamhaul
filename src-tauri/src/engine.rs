@@ -42,12 +42,11 @@ fn which(bin: &str) -> bool {
 /// Wersja yt-dlp (do wyświetlenia w UI).
 pub async fn ytdlp_version(app: &AppHandle) -> anyhow::Result<String> {
     let p = ytdlp_path(app)?;
-    let out = Command::new(&p)
-        .arg("--version")
-        .stdout(Stdio::piped())
-        .creation_flags(0x08000000)
-        .output()
-        .await?;
+    let mut cmd = Command::new(&p);
+    cmd.arg("--version").stdout(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let out = cmd.output().await?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
@@ -61,12 +60,10 @@ pub async fn update_ytdlp(app: &AppHandle, channel: &str) -> anyhow::Result<Stri
     } else {
         cmd.arg("-U");
     }
-    let out = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(0x08000000)
-        .output()
-        .await?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let out = cmd.output().await?;
     let txt = String::from_utf8_lossy(&out.stdout);
     Ok(txt.lines().last().unwrap_or("zaktualizowano").trim().to_string())
 }
