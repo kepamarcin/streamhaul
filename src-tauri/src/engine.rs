@@ -31,6 +31,39 @@ fn aria2c_name() -> &'static str {
     if cfg!(windows) { "aria2c.exe" } else { "aria2c" }
 }
 
+/// URL pobrania yt-dlp dla bieżącego OS.
+fn ytdlp_url() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+    } else if cfg!(target_os = "macos") {
+        // uniwersalna binarka (Intel + Apple Silicon)
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+    } else {
+        // linux x86_64
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+    }
+}
+
+/// URL pobrania ffmpeg dla bieżącej pary OS+architektura.
+/// Uwaga: dla macOS nie ma oficjalnych statycznych buildów — używamy źródła
+/// społecznościowego (osxexperts). URL bywa wersjonowany i może wymagać
+/// aktualizacji (patrz README / macos.md, obiekcja #3).
+fn ffmpeg_url() -> &'static str {
+    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip"
+    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-winarm64-gpl.zip"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "https://www.osxexperts.net/ffmpeg711arm.zip"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        // ffmpeg711intel.zip zwrócił 404; aktualna wersja to 8.0 (sprawdzone 2026-06-28)
+        "https://www.osxexperts.net/ffmpeg80intel.zip"
+    } else {
+        // linux x86_64 (BtbN, tar.xz)
+        "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz"
+    }
+}
+
 pub fn ytdlp_path(app: &AppHandle) -> anyhow::Result<PathBuf> {
     let p = bin_dir(app)?.join(ytdlp_name());
     if !p.exists() {
@@ -83,29 +116,81 @@ pub async fn update_ytdlp(app: &AppHandle, channel: &str) -> anyhow::Result<Stri
     Ok(txt.lines().last().unwrap_or("zaktualizowano").trim().to_string())
 }
 
-/// Bootstrap: pobiera yt-dlp.exe i ffmpeg.exe przy pierwszym uruchomieniu,
-/// dzięki czemu plik dystrybucyjny aplikacji pozostaje malutki.
+/// Nadaje plikowi prawa wykonywania na Unix; na Windows nic nie robi.
+#[cfg(unix)]
+fn make_executable(p: &PathBuf) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = std::fs::metadata(p)?.permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(p, perms)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn make_executable(_p: &PathBuf) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// Wyciąga binarkę ffmpeg z archiwum zip (BtbN: ".../bin/ffmpeg.exe";
+/// osxexperts: "ffmpeg"). Dopasowuje po nazwie pliku (ostatni segment ścieżki).
+fn extract_ffmpeg_zip(zip_path: &PathBuf, dest: &PathBuf, want: &str) -> anyhow::Result<()> {
+    let file = std::fs::File::open(zip_path)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let name = entry.name().to_string();
+        if name.rsplit('/').next() == Some(want) {
+            let mut out = std::fs::File::create(dest)?;
+            std::io::copy(&mut entry, &mut out)?;
+            return Ok(());
+        }
+    }
+    anyhow::bail!("nie znaleziono {want} w archiwum zip")
+}
+
+/// Wyciąga binarkę ffmpeg z archiwum tar.xz (BtbN linux: ".../bin/ffmpeg").
+fn extract_ffmpeg_tar_xz(archive: &PathBuf, dest: &PathBuf, want: &str) -> anyhow::Result<()> {
+    let f = std::fs::File::open(archive)?;
+    let mut reader = std::io::BufReader::new(f);
+    let mut decompressed: Vec<u8> = Vec::new();
+    lzma_rs::xz_decompress(&mut reader, &mut decompressed)?;
+    let mut tar = tar::Archive::new(std::io::Cursor::new(decompressed));
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.into_owned();
+        if path.file_name().and_then(|n| n.to_str()) == Some(want) {
+            let mut out = std::fs::File::create(dest)?;
+            std::io::copy(&mut entry, &mut out)?;
+            return Ok(());
+        }
+    }
+    anyhow::bail!("nie znaleziono {want} w archiwum tar.xz")
+}
+
+/// Bootstrap: pobiera yt-dlp i ffmpeg przy pierwszym uruchomieniu,
+/// dobierając właściwy URL dla bieżącego OS i architektury.
 pub async fn ensure_engines(app: &AppHandle) -> anyhow::Result<()> {
     let dir = bin_dir(app)?;
 
-    // --- yt-dlp: pojedynczy plik z najnowszego rele5asu na GitHubie ---
+    // --- yt-dlp: pojedynczy plik z najnowszego release'u na GitHubie ---
     let ytdlp = dir.join(ytdlp_name());
     if !ytdlp.exists() {
-        download_file(
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
-            &ytdlp,
-        )
-        .await?;
+        download_file(ytdlp_url(), &ytdlp).await?;
+        make_executable(&ytdlp)?;
     }
 
     // --- ffmpeg: niezbędny do łączenia wideo+audio i do mp3 ---
     let ffmpeg = dir.join(ffmpeg_name());
     if !ffmpeg.exists() {
-        // build BtbN (essentials) - zip, z którego wyciągamy ffmpeg.exe
-        let url = "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip";
-        let tmp = dir.join("ffmpeg.zip");
+        let url = ffmpeg_url();
+        let tmp = dir.join("ffmpeg-download.tmp");
         download_file(url, &tmp).await?;
-        extract_ffmpeg(&tmp, &ffmpeg)?;
+        if url.ends_with(".tar.xz") {
+            extract_ffmpeg_tar_xz(&tmp, &ffmpeg, ffmpeg_name())?;
+        } else {
+            extract_ffmpeg_zip(&tmp, &ffmpeg, ffmpeg_name())?;
+        }
+        make_executable(&ffmpeg)?;
         let _ = std::fs::remove_file(&tmp);
     }
     Ok(())
@@ -118,22 +203,6 @@ async fn download_file(url: &str, dest: &PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Wyciąga ffmpeg.exe z zipa BtbN (ścieżka typu ffmpeg-*/bin/ffmpeg.exe).
-fn extract_ffmpeg(zip_path: &PathBuf, dest: &PathBuf) -> anyhow::Result<()> {
-    let file = std::fs::File::open(zip_path)?;
-    let mut archive = zip::ZipArchive::new(file)?;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_string();
-        if name.ends_with("bin/ffmpeg.exe") {
-            let mut out = std::fs::File::create(dest)?;
-            std::io::copy(&mut entry, &mut out)?;
-            return Ok(());
-        }
-    }
-    anyhow::bail!("nie znaleziono ffmpeg.exe w archiwum")
-}
-
 /// Domyślny katalog zapisu: <katalog_aplikacji>/downloads
 pub fn default_output_dir(_app: &AppHandle) -> String {
     std::env::current_exe()
@@ -141,4 +210,26 @@ pub fn default_output_dir(_app: &AppHandle) -> String {
         .and_then(|p| p.parent().map(|p| p.join("downloads")))
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| "./downloads".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_y_sa_https() {
+        assert!(ytdlp_url().starts_with("https://"));
+        assert!(ffmpeg_url().starts_with("https://"));
+    }
+
+    #[test]
+    fn nazwy_binariow_pasuja_do_platformy() {
+        if cfg!(windows) {
+            assert_eq!(ytdlp_name(), "yt-dlp.exe");
+            assert_eq!(ffmpeg_name(), "ffmpeg.exe");
+        } else {
+            assert_eq!(ytdlp_name(), "yt-dlp");
+            assert_eq!(ffmpeg_name(), "ffmpeg");
+        }
+    }
 }
