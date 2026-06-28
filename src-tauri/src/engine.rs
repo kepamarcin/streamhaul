@@ -16,8 +16,23 @@ pub fn bin_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Nazwa pliku wykonywalnego yt-dlp na bieżącej platformie.
+fn ytdlp_name() -> &'static str {
+    if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" }
+}
+
+/// Nazwa pliku wykonywalnego ffmpeg na bieżącej platformie.
+fn ffmpeg_name() -> &'static str {
+    if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }
+}
+
+/// Nazwa pliku wykonywalnego aria2c na bieżącej platformie.
+fn aria2c_name() -> &'static str {
+    if cfg!(windows) { "aria2c.exe" } else { "aria2c" }
+}
+
 pub fn ytdlp_path(app: &AppHandle) -> anyhow::Result<PathBuf> {
-    let p = bin_dir(app)?.join("yt-dlp.exe");
+    let p = bin_dir(app)?.join(ytdlp_name());
     if !p.exists() {
         anyhow::bail!("Brak yt-dlp. Uruchom bootstrap (ensure_engines).");
     }
@@ -25,7 +40,7 @@ pub fn ytdlp_path(app: &AppHandle) -> anyhow::Result<PathBuf> {
 }
 
 pub fn aria2c_available(app: &AppHandle) -> bool {
-    bin_dir(app).map(|d| d.join("aria2c.exe").exists()).unwrap_or(false)
+    bin_dir(app).map(|d| d.join(aria2c_name()).exists()).unwrap_or(false)
         || which("aria2c")
 }
 
@@ -74,7 +89,7 @@ pub async fn ensure_engines(app: &AppHandle) -> anyhow::Result<()> {
     let dir = bin_dir(app)?;
 
     // --- yt-dlp: pojedynczy plik z najnowszego rele5asu na GitHubie ---
-    let ytdlp = dir.join("yt-dlp.exe");
+    let ytdlp = dir.join(ytdlp_name());
     if !ytdlp.exists() {
         download_file(
             "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
@@ -84,7 +99,7 @@ pub async fn ensure_engines(app: &AppHandle) -> anyhow::Result<()> {
     }
 
     // --- ffmpeg: niezbędny do łączenia wideo+audio i do mp3 ---
-    let ffmpeg = dir.join("ffmpeg.exe");
+    let ffmpeg = dir.join(ffmpeg_name());
     if !ffmpeg.exists() {
         // build BtbN (essentials) - zip, z którego wyciągamy ffmpeg.exe
         let url = "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip";
