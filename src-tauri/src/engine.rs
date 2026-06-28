@@ -5,13 +5,18 @@ use tokio::process::Command;
 
 /// Katalog z binariami silnika: <katalog_aplikacji>/bin
 pub fn bin_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
-    // obok pliku .exe (przenośnie), z fallbackiem do katalogu danych aplikacji
-    let dir = std::env::current_exe()
+    // Najpierw obok pliku wykonywalnego (przenośnie). Jeśli ten katalog jest tylko
+    // do odczytu (np. Linux AppImage montuje exe w squashfs), użyj katalogu danych
+    // aplikacji — inaczej bootstrap silnika by się wywalił na EROFS.
+    if let Some(exe_bin) = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .map(|p| p.join("bin"))
-        .or_else(|| app.path().app_data_dir().ok().map(|p| p.join("bin")))
-        .ok_or_else(|| anyhow::anyhow!("nie mogę ustalić katalogu bin"))?;
+        .and_then(|p| p.parent().map(|p| p.join("bin")))
+    {
+        if std::fs::create_dir_all(&exe_bin).is_ok() {
+            return Ok(exe_bin);
+        }
+    }
+    let dir = app.path().app_data_dir()?.join("bin");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -203,13 +208,26 @@ async fn download_file(url: &str, dest: &PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Domyślny katalog zapisu: <katalog_aplikacji>/downloads
-pub fn default_output_dir(_app: &AppHandle) -> String {
-    std::env::current_exe()
+/// Domyślny katalog zapisu: obok exe jeśli zapisywalny, inaczej systemowy
+/// katalog „Pobrane", a w ostateczności katalog danych aplikacji.
+pub fn default_output_dir(app: &AppHandle) -> String {
+    // Obok exe, jeśli zapisywalny (klasyczny portable install na Windows).
+    if let Some(exe_dl) = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.join("downloads")))
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| "./downloads".to_string())
+    {
+        if std::fs::create_dir_all(&exe_dl).is_ok() {
+            return exe_dl.to_string_lossy().to_string();
+        }
+    }
+    // Inaczej: systemowy katalog „Pobrane", a w ostateczności katalog danych aplikacji.
+    if let Ok(d) = app.path().download_dir() {
+        return d.to_string_lossy().to_string();
+    }
+    app.path()
+        .app_data_dir()
+        .map(|p| p.join("downloads").to_string_lossy().to_string())
+        .unwrap_or_else(|_| "./downloads".to_string())
 }
 
 #[cfg(test)]
