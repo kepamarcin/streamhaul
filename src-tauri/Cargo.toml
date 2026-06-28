@@ -29,6 +29,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # bootstrap silnika (pobieranie yt-dlp/ffmpeg) + rozpakowanie ffmpeg
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# rozpakowanie ffmpeg na Linuksie (archiwum tar.xz)
+tar = "0.4"
+lzma-rs = "0.3"
 
 tokio = { version = "1", features = ["process", "io-util", "rt", "rt-multi-thread", "macros"] }
 

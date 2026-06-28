@@ -163,12 +163,14 @@ async fn run_once(
         .unwrap_or_default();
     let args = build_args(aria2c, opts, url, player_clients, &ffmpeg_dir);
 
-    let mut child = Command::new(ytdlp)
-        .args(&args)
+    let mut cmd = Command::new(ytdlp);
+    cmd.args(&args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW (Windows) - brak okna konsoli
-        .spawn()?;
+        .stderr(Stdio::piped());
+    // CREATE_NO_WINDOW - brak okna konsoli. Metoda istnieje tylko na Windows.
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let mut child = cmd.spawn()?;
 
     // yt-dlp pisze postęp na stderr, a --print na stdout. Czytamy OBA strumienie
     // równolegle (inaczej zapełniony bufor stderr może zakleszczyć proces) i
