@@ -185,6 +185,21 @@ async fn run_once(
     cmd.args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    // KLUCZOWE (YouTube): dołóż folder bin/ na początek PATH procesu potomnego.
+    // Nowe yt-dlp wymaga runtime'u JavaScript (deno) do rozwiązania „JS challenge"
+    // playera; deno jest u niego włączone domyślnie i wyszukiwane w PATH. Bez tego
+    // yt-dlp spada na awaryjne formaty HLS/visionos, które wywalają scalanie ffmpeg
+    // (`ERROR: Postprocessing: Stream ... (copy)`). Nie przekazujemy `--js-runtimes
+    // deno:ŚCIEŻKA`, bo na Windows dwukropek litery dysku (C:\) psuje parsowanie.
+    if !ffmpeg_dir.is_empty() {
+        let existing = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![PathBuf::from(&ffmpeg_dir)];
+        paths.extend(std::env::split_paths(&existing));
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("PATH", joined);
+        }
+    }
     // CREATE_NO_WINDOW - brak okna konsoli. Metoda istnieje tylko na Windows.
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);

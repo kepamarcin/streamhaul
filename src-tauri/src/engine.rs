@@ -36,6 +36,15 @@ fn aria2c_name() -> &'static str {
     if cfg!(windows) { "aria2c.exe" } else { "aria2c" }
 }
 
+/// Nazwa pliku wykonywalnego deno na bieżącej platformie.
+/// deno = runtime JavaScript wymagany przez nowe yt-dlp do ekstrakcji YouTube
+/// (rozwiązanie „JS challenge" playera). Bez niego yt-dlp spada na awaryjne
+/// formaty HLS/visionos, które potrafią wywalić scalanie ffmpeg
+/// (`ERROR: Postprocessing: Stream ... (copy)`).
+fn deno_name() -> &'static str {
+    if cfg!(windows) { "deno.exe" } else { "deno" }
+}
+
 /// URL pobrania yt-dlp dla bieżącego OS.
 fn ytdlp_url() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -69,6 +78,26 @@ fn ffmpeg_url() -> &'static str {
     }
 }
 
+/// URL pobrania deno dla bieżącej pary OS+architektura.
+/// Każdy asset to zip z pojedynczym plikiem `deno`/`deno.exe`
+/// (nazwy assetów = trójki docelowe Rusta; patrz denoland/deno releases).
+fn deno_url() -> &'static str {
+    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
+    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-pc-windows-msvc.zip"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-unknown-linux-gnu.zip"
+    } else {
+        // linux x86_64
+        "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip"
+    }
+}
+
 pub fn ytdlp_path(app: &AppHandle) -> anyhow::Result<PathBuf> {
     let p = bin_dir(app)?.join(ytdlp_name());
     if !p.exists() {
@@ -80,6 +109,26 @@ pub fn ytdlp_path(app: &AppHandle) -> anyhow::Result<PathBuf> {
 pub fn aria2c_available(app: &AppHandle) -> bool {
     bin_dir(app).map(|d| d.join(aria2c_name()).exists()).unwrap_or(false)
         || which("aria2c")
+}
+
+/// Ścieżka do deno w folderze bin/, o ile plik istnieje.
+/// Zwraca None, gdy runtime JS nie jest (jeszcze) pobrany.
+pub fn deno_path(app: &AppHandle) -> Option<PathBuf> {
+    let p = bin_dir(app).ok()?.join(deno_name());
+    if p.exists() { Some(p) } else { None }
+}
+
+/// Wersja deno (do diagnostyki). None, gdy brak binarki lub wywołanie zawiodło.
+pub async fn deno_version(app: &AppHandle) -> Option<String> {
+    let p = deno_path(app)?;
+    let mut cmd = Command::new(&p);
+    cmd.arg("--version").stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let out = cmd.output().await.ok()?;
+    // `deno --version` zwraca kilka linii; bierzemy pierwszą, np. "deno 2.9.5".
+    let txt = String::from_utf8_lossy(&out.stdout);
+    txt.lines().next().map(|l| l.trim().to_string())
 }
 
 fn which(bin: &str) -> bool {
@@ -157,9 +206,10 @@ fn make_executable(_p: &PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Wyciąga binarkę ffmpeg z archiwum zip (BtbN: ".../bin/ffmpeg.exe";
-/// osxexperts: "ffmpeg"). Dopasowuje po nazwie pliku (ostatni segment ścieżki).
-fn extract_ffmpeg_zip(zip_path: &PathBuf, dest: &PathBuf, want: &str) -> anyhow::Result<()> {
+/// Wyciąga jedną binarkę z archiwum zip po nazwie pliku (ostatni segment
+/// ścieżki). Używane dla ffmpeg (BtbN: ".../bin/ffmpeg.exe"; osxexperts:
+/// "ffmpeg") oraz deno (".../deno.exe").
+fn extract_zip_member(zip_path: &PathBuf, dest: &PathBuf, want: &str) -> anyhow::Result<()> {
     let file = std::fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
     for i in 0..archive.len() {
@@ -214,11 +264,33 @@ pub async fn ensure_engines(app: &AppHandle) -> anyhow::Result<()> {
         if url.ends_with(".tar.xz") {
             extract_ffmpeg_tar_xz(&tmp, &ffmpeg, ffmpeg_name())?;
         } else {
-            extract_ffmpeg_zip(&tmp, &ffmpeg, ffmpeg_name())?;
+            extract_zip_member(&tmp, &ffmpeg, ffmpeg_name())?;
         }
         make_executable(&ffmpeg)?;
         let _ = std::fs::remove_file(&tmp);
     }
+
+    // --- deno: runtime JS wymagany przez nowe yt-dlp do YouTube ---
+    // Best-effort: awaria pobrania deno NIE blokuje bootstrapu (yt-dlp + ffmpeg
+    // wystarczają dla stron bez „JS challenge"); status widać w Diagnostyce.
+    let deno = dir.join(deno_name());
+    if !deno.exists() {
+        if let Err(e) = ensure_deno(&dir, &deno).await {
+            eprintln!("pobranie deno nieudane (YouTube może zawodzić): {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Pobiera i rozpakowuje deno do folderu bin/. Wydzielone, by błąd był
+/// „miękki" — patrz komentarz w `ensure_engines`.
+async fn ensure_deno(dir: &std::path::Path, deno: &PathBuf) -> anyhow::Result<()> {
+    let tmp = dir.join("deno-download.tmp");
+    download_file(deno_url(), &tmp).await?;
+    let r = extract_zip_member(&tmp, deno, deno_name());
+    let _ = std::fs::remove_file(&tmp);
+    r?;
+    make_executable(deno)?;
     Ok(())
 }
 

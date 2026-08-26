@@ -57,13 +57,16 @@ fn clear_logs(db: tauri::State<Db>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn debug_info(app: AppHandle) -> Result<serde_json::Value, String> {
+async fn debug_info(app: AppHandle) -> Result<serde_json::Value, String> {
     let bin = engine::bin_dir(&app).map_err(|e| e.to_string())?;
     let db_path = bin.parent().unwrap_or(&bin).join("registry.sqlite");
+    // wersja deno (runtime JS) — null gdy brak; sygnał dla diagnostyki YouTube
+    let deno = engine::deno_version(&app).await;
     Ok(serde_json::json!({
         "binDir": bin.to_string_lossy(),
         "dbPath": db_path.to_string_lossy(),
         "outputDir": engine::default_output_dir(&app),
+        "deno": deno,
     }))
 }
 

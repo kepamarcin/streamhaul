@@ -220,6 +220,9 @@ async function loadDebugInfo() {
     $("debug-info").innerHTML = `
       <div>Wersja aplikacji: <b>${escapeHtml($("app-version").textContent)}</b></div>
       <div>yt-dlp: <b>${escapeHtml($("ytdlp-version").textContent)}</b></div>
+      <div>Runtime JS (deno): ${info.deno
+        ? "<b>" + escapeHtml(info.deno) + "</b>"
+        : '<span class="status-warn">brak — YouTube może zawodzić</span>'}</div>
       <div>Katalog silnika (bin): ${escapeHtml(info.binDir)}</div>
       <div>Baza danych: ${escapeHtml(info.dbPath)}</div>
       <div>Katalog zapisu: ${escapeHtml(info.outputDir)}</div>`;
