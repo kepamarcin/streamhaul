@@ -38,6 +38,7 @@
     <nav class="tabs">
       <button class="tab active" data-tab="download">Pobieranie</button>
       <button class="tab" data-tab="history">Historia pobrań</button>
+      <button class="tab" data-tab="debug">Diagnostyka</button>
     </nav>
 
     <main>
@@ -122,6 +123,31 @@
         </div>
       </section>
       </div><!-- /tab-history -->
+
+      <div id="tab-debug" class="tab-panel hidden">
+      <section class="card">
+        <div class="card-head">
+          <h2>Informacje diagnostyczne</h2>
+          <button id="refresh-logs" class="btn btn-ghost btn-mini">Odśwież</button>
+        </div>
+        <div id="debug-info" class="debug-info muted small">—</div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Logi błędów (ostatnie 10 dni)</h2>
+          <button id="clear-logs" class="btn btn-ghost btn-mini">Wyczyść</button>
+        </div>
+        <div class="table-wrap">
+          <table id="logs">
+            <thead>
+              <tr><th>Data</th><th>Poziom</th><th>Źródło</th><th>Komunikat</th></tr>
+            </thead>
+            <tbody id="logs-body"></tbody>
+          </table>
+        </div>
+      </section>
+      </div><!-- /tab-debug -->
     </main>
 
     <div id="toast" class="toast hidden"></div>

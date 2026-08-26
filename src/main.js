@@ -9,6 +9,13 @@ import { relaunch } from "@tauri-apps/plugin-process";
 const $ = (id) => document.getElementById(id);
 const jobs = new Map(); // id -> element
 
+// Zabezpiecza tekst przed wstrzyknięciem HTML (komunikaty logów bywają dowolne).
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+  );
+}
+
 function toast(msg, ms = 3200) {
   const t = $("toast");
   t.textContent = msg;
@@ -117,9 +124,14 @@ listen("dl://title", (e) => {
 listen("dl://progress", (e) => {
   const { id, percent, speed, eta } = e.payload;
   const el = ensureJobRow(id);
-  el.querySelector(".progress-bar").style.width = (percent || 0) + "%";
+  const bar = el.querySelector(".progress-bar");
+  // Backend trzyma postęp monotonicznie (limit 99% do DONE); dokładamy tu drugi
+  // bezpiecznik, by pasek nigdy nie cofnął się (np. przy ponownej próbie).
+  const cur = parseFloat(bar.style.width) || 0;
+  const next = Math.max(cur, percent || 0);
+  bar.style.width = next + "%";
   el.querySelector(".dl-meta").textContent =
-    `${percent?.toFixed?.(0) ?? 0}%  ·  ${speed || ""}  ·  ETA ${eta || ""}`;
+    `${Math.round(next)}%  ·  ${speed || ""}  ·  ETA ${eta || ""}`;
 });
 
 listen("dl://done", (e) => {
@@ -201,6 +213,60 @@ async function loadHistory() {
 }
 $("refresh-history").addEventListener("click", loadHistory);
 
+// ---------- Diagnostyka (logi + info o środowisku) ----------
+async function loadDebugInfo() {
+  try {
+    const info = await invoke("debug_info");
+    $("debug-info").innerHTML = `
+      <div>Wersja aplikacji: <b>${escapeHtml($("app-version").textContent)}</b></div>
+      <div>yt-dlp: <b>${escapeHtml($("ytdlp-version").textContent)}</b></div>
+      <div>Katalog silnika (bin): ${escapeHtml(info.binDir)}</div>
+      <div>Baza danych: ${escapeHtml(info.dbPath)}</div>
+      <div>Katalog zapisu: ${escapeHtml(info.outputDir)}</div>`;
+  } catch (e) {
+    $("debug-info").textContent = "Nie udało się pobrać informacji: " + e;
+  }
+}
+async function loadLogs() {
+  try {
+    const rows = await invoke("get_logs");
+    const body = $("logs-body");
+    body.innerHTML = "";
+    if (rows.length === 0) {
+      body.innerHTML = `<tr><td colspan="4" class="muted">Brak błędów w ostatnich 10 dniach. 🎉</td></tr>`;
+      return;
+    }
+    for (const r of rows) {
+      const cls = r.level === "error" ? "status-err" : r.level === "warn" ? "status-warn" : "status-ok";
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="muted">${escapeHtml(r.created_at?.slice(0, 19).replace("T", " ") ?? "")}</td>
+        <td class="${cls}">${escapeHtml(r.level)}</td>
+        <td>${escapeHtml(r.source)}</td>
+        <td>${escapeHtml(r.message)}${r.detail ? `<div class="muted small">${escapeHtml(r.detail)}</div>` : ""}</td>`;
+      body.appendChild(tr);
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+$("refresh-logs").addEventListener("click", () => {
+  loadDebugInfo();
+  loadLogs();
+});
+$("clear-logs").addEventListener("click", async () => {
+  const ok = await confirm("Wyczyścić wszystkie logi diagnostyczne?", {
+    title: "Wyczyść logi", kind: "warning", okLabel: "Wyczyść", cancelLabel: "Anuluj",
+  });
+  if (!ok) return;
+  try {
+    await invoke("clear_logs");
+    loadLogs();
+  } catch (e) {
+    toast("Nie udało się wyczyścić: " + e);
+  }
+});
+
 // ---------- Przełączanie zakładek ----------
 document.querySelectorAll(".tab").forEach((tab) =>
   tab.addEventListener("click", () => {
@@ -209,7 +275,12 @@ document.querySelectorAll(".tab").forEach((tab) =>
     const target = tab.dataset.tab;
     $("tab-download").classList.toggle("hidden", target !== "download");
     $("tab-history").classList.toggle("hidden", target !== "history");
+    $("tab-debug").classList.toggle("hidden", target !== "debug");
     if (target === "history") loadHistory(); // odśwież obecność plików przy wejściu
+    if (target === "debug") {
+      loadDebugInfo();
+      loadLogs();
+    }
   })
 );
 

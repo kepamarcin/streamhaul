@@ -121,6 +121,27 @@ pub async fn update_ytdlp(app: &AppHandle, channel: &str) -> anyhow::Result<Stri
     Ok(txt.lines().last().unwrap_or("zaktualizowano").trim().to_string())
 }
 
+/// Auto-aktualizacja yt-dlp, jeśli binarka jest starsza niż `max_age_days` dni.
+/// YouTube często zmienia sygnaturę playera i unieważnia stare wersje yt-dlp
+/// (objaw: HTTP 403 albo tylko niska jakość). Odświeżamy więc silnik przy starcie.
+/// Zwraca Some(wersja) gdy zaktualizowano, None gdy binarka jest wystarczająco świeża.
+pub async fn auto_update_ytdlp_if_stale(
+    app: &AppHandle,
+    max_age_days: u64,
+) -> anyhow::Result<Option<String>> {
+    use std::time::{Duration, SystemTime};
+    let p = ytdlp_path(app)?;
+    let modified = std::fs::metadata(&p)?.modified()?;
+    let age = SystemTime::now()
+        .duration_since(modified)
+        .unwrap_or(Duration::ZERO);
+    if age < Duration::from_secs(max_age_days * 24 * 3600) {
+        return Ok(None);
+    }
+    let v = update_ytdlp(app, "stable").await?;
+    Ok(Some(v))
+}
+
 /// Nadaje plikowi prawa wykonywania na Unix; na Windows nic nie robi.
 #[cfg(unix)]
 fn make_executable(p: &PathBuf) -> anyhow::Result<()> {

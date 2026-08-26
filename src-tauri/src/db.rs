@@ -20,6 +20,17 @@ pub struct Record {
     pub exists: bool,
 }
 
+/// Pojedynczy wpis dziennika diagnostycznego (ekran „Diagnostyka").
+#[derive(Serialize, Clone)]
+pub struct LogRecord {
+    pub id: i64,
+    pub level: String, // "error" | "warn" | "info"
+    pub source: String,
+    pub message: String,
+    pub detail: Option<String>,
+    pub created_at: String,
+}
+
 /// Opakowanie połączenia, trzymane w stanie Tauri.
 pub struct Db(pub Mutex<Connection>);
 
@@ -42,6 +53,16 @@ impl Db {
             );
             CREATE INDEX IF NOT EXISTS idx_downloads_url ON downloads(url);
             CREATE INDEX IF NOT EXISTS idx_downloads_created ON downloads(created_at);
+
+            CREATE TABLE IF NOT EXISTS logs (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                level      TEXT NOT NULL,
+                source     TEXT NOT NULL,
+                message    TEXT NOT NULL,
+                detail     TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_logs_created ON logs(created_at);
             "#,
         )?;
         Ok(Db(Mutex::new(conn)))
@@ -113,6 +134,61 @@ impl Db {
             }
         }
         conn.execute("DELETE FROM downloads WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Dopisuje wpis do dziennika diagnostycznego.
+    pub fn log(
+        &self,
+        level: &str,
+        source: &str,
+        message: &str,
+        detail: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let now = chrono::Local::now().to_rfc3339();
+        let conn = self.0.lock().unwrap();
+        conn.execute(
+            "INSERT INTO logs (level, source, message, detail, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![level, source, message, detail, now],
+        )?;
+        Ok(())
+    }
+
+    /// Ostatnie wpisy dziennika (od najnowszych).
+    pub fn logs(&self, limit: i64) -> anyhow::Result<Vec<LogRecord>> {
+        let conn = self.0.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, level, source, message, detail, created_at
+             FROM logs ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map([limit], |r| {
+                Ok(LogRecord {
+                    id: r.get(0)?,
+                    level: r.get(1)?,
+                    source: r.get(2)?,
+                    message: r.get(3)?,
+                    detail: r.get(4)?,
+                    created_at: r.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Usuwa wpisy dziennika starsze niż `days` dni. Zwraca liczbę usuniętych.
+    pub fn prune_logs(&self, days: i64) -> anyhow::Result<usize> {
+        let cutoff = (chrono::Local::now() - chrono::Duration::days(days)).to_rfc3339();
+        let conn = self.0.lock().unwrap();
+        let n = conn.execute("DELETE FROM logs WHERE created_at < ?1", params![cutoff])?;
+        Ok(n)
+    }
+
+    /// Czyści cały dziennik (przycisk „Wyczyść" w UI).
+    pub fn clear_logs(&self) -> anyhow::Result<()> {
+        let conn = self.0.lock().unwrap();
+        conn.execute("DELETE FROM logs", [])?;
         Ok(())
     }
 }

@@ -187,6 +187,11 @@ tr:last-child td { border-bottom: none; }
 .status-warn { color: var(--warn); }
 .status-err { color: var(--err); }
 
+/* ---------- Diagnostyka ---------- */
+.debug-info { line-height: 1.7; word-break: break-all; }
+.debug-info div { margin: 2px 0; }
+#logs td { vertical-align: top; }
+
 /* ---------- Banner / Toast ---------- */
 .banner {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;

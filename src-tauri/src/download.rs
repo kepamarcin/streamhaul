@@ -8,6 +8,17 @@ use tokio::process::Command;
 use crate::db::Db;
 use crate::engine;
 
+/// Zestaw klientów playera używany jako fallback przy błędzie/niskiej jakości.
+/// Wartości dryfują w czasie wraz ze zmianami YouTube (patrz README).
+const FALLBACK_CLIENTS: &str = "tv,ios,web_safari,mweb";
+
+/// Czy komunikat błędu wygląda na HTTP 403 / brak dostępu — to prawie zawsze
+/// znak, że yt-dlp jest przestarzały względem aktualnego YouTube.
+fn looks_like_forbidden(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    m.contains("403") || m.contains("forbidden")
+}
+
 /// Opcje pobierania przekazane z frontendu.
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +95,13 @@ fn build_args(
     let out_template = format!("{}/%(title).200B [%(id)s].%(ext)s", opts.output_dir);
 
     let mut args: Vec<String> = vec![
+        // KLUCZOWE (Windows): wymuś UTF-8 na wyjściu yt-dlp. Domyślnie yt-dlp pisze
+        // w kodowaniu konsoli (cp1252). Gdy tytuł/ścieżka zawiera znak spoza ASCII
+        // (np. „ó"), zapis tej linii na potok tworzony przez Rusta wywala
+        // `OSError: [Errno 22] Invalid argument` i całe pobranie kończy się błędem.
+        // UTF-8 naprawia crash i jednocześnie eliminuje „mojibake" w tytułach
+        // (nasz czytnik po stronie Rusta dekoduje strumień jako UTF-8).
+        "--encoding".into(), "UTF-8".into(),
         "-f".into(), selector,
         "-o".into(), out_template,
         "--no-overwrites".into(),
@@ -200,19 +218,33 @@ async fn run_once(
         height: None,
         filesize: None,
     };
-    let mut last_err_line = String::new();
+    // Bufor ostatnich nietagowanych linii (ostrzeżenia, ERROR, pełne tracebacki
+    // Pythona). Trzymamy ograniczoną „ogonkę", by przy błędzie zalogować pełny
+    // kontekst — pojedyncza linia gubi traceback (np. „OSError" bez miejsca błędu).
+    let mut recent: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    // Pasek postępu: yt-dlp raportuje procenty ODDZIELNIE dla każdego strumienia
+    // (wideo, potem audio) — każdy 0→100%. Gdybyśmy pokazywali surową wartość,
+    // pasek dobiłby do 100% i skoczył z powrotem do 0%. Dlatego trzymamy postęp
+    // MONOTONICZNIE i limitujemy do 99% aż do faktycznego DONE (100% ustawia front).
+    let mut last_pct: f64 = 0.0;
 
     while let Some(line) = rx.recv().await {
         if let Some(rest) = line.strip_prefix("PROGRESS|") {
             let p: Vec<&str> = rest.split('|').collect();
-            let percent = p
-                .get(0)
-                .and_then(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok());
+            if let Some(raw) = p
+                .first()
+                .and_then(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok())
+            {
+                let capped = raw.min(99.0);
+                if capped > last_pct {
+                    last_pct = capped;
+                }
+            }
             let _ = app.emit(
                 "dl://progress",
                 ProgressEvent {
                     id: job_id.to_string(),
-                    percent,
+                    percent: Some(last_pct),
                     speed: p.get(1).map(|s| s.trim().to_string()),
                     eta: p.get(2).map(|s| s.trim().to_string()),
                 },
@@ -224,18 +256,28 @@ async fn run_once(
             let p: Vec<&str> = rest.split('|').collect();
             outcome.height = p.get(0).and_then(|s| s.trim().parse::<i64>().ok());
             outcome.filepath = p.get(1).map(|s| s.trim().to_string());
-        } else if line.contains("ERROR") || line.to_lowercase().contains("error") {
-            last_err_line = line;
+        } else if !line.trim().is_empty() {
+            if recent.len() >= 80 {
+                recent.pop_front();
+            }
+            recent.push_back(line);
         }
     }
 
     let status = child.wait().await?;
     if !status.success() {
-        anyhow::bail!(if last_err_line.is_empty() {
-            "yt-dlp zakończył błędem".to_string()
-        } else {
-            last_err_line
-        });
+        // Zwięzła wiadomość = ostatnia linia zawierająca „error"/„ERROR" (zwykle
+        // sedno), a jeśli brak — ostatnia linia. Pełny ogon (z tracebackiem)
+        // dołączamy po separatorze i logujemy w treści błędu (ekran Diagnostyka).
+        let concise = recent
+            .iter()
+            .rev()
+            .find(|l| l.to_lowercase().contains("error"))
+            .or_else(|| recent.back())
+            .cloned()
+            .unwrap_or_else(|| "yt-dlp zakończył błędem".to_string());
+        let tail: Vec<String> = recent.into_iter().collect();
+        anyhow::bail!("{concise}\n---\n{}", tail.join("\n"));
     }
 
     // rozmiar pliku z dysku (pewniejsze niż metadane)
@@ -265,33 +307,62 @@ pub async fn process(app: AppHandle, opts: DownloadOpts) {
         opts.quality.parse().unwrap_or(0) // 0 == best
     };
 
+    // yt-dlp aktualizujemy najwyżej raz na całą serię (kosztowna operacja sieciowa)
+    let mut did_auto_update = false;
+
     for (i, url) in opts.urls.iter().enumerate() {
         let job_id = format!("job-{}-{}", chrono::Local::now().timestamp_millis(), i);
+        let db = app.state::<Db>();
 
         // 1. próba podstawowa (klienci z UI)
         let mut result = run_once(&app, &job_id, &ytdlp, aria2c, &opts, url, &opts.player_clients).await;
 
-        // 2. wykrycie degradacji: poprosiliśmy o konkret, dostaliśmy znacznie mniej
+        // 2. HTTP 403 -> yt-dlp prawie na pewno przestarzały: auto-aktualizacja i ponów.
+        if opts.auto_retry && result.is_err() {
+            let msg = result.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
+            if looks_like_forbidden(&msg) {
+                let _ = db.log("error", "download",
+                    &format!("HTTP 403 dla {url} — aktualizuję yt-dlp i ponawiam"), Some(&msg));
+                if !did_auto_update {
+                    did_auto_update = true;
+                    match engine::update_ytdlp(&app, "stable").await {
+                        Ok(v) => { let _ = db.log("info", "yt-dlp",
+                            &format!("Auto-aktualizacja po 403: {v}"), None); }
+                        Err(ue) => { let _ = db.log("warn", "yt-dlp",
+                            &format!("Auto-aktualizacja po 403 nieudana: {ue}"), None); }
+                    }
+                }
+                result = run_once(&app, &job_id, &ytdlp, aria2c, &opts, url, &opts.player_clients).await;
+            }
+        }
+
+        // 3. wykrycie degradacji: poprosiliśmy o konkret, dostaliśmy znacznie mniej
         let degraded = matches!(&result,
             Ok(o) if requested_h > 0
                 && o.height.map(|h| h + 1 < requested_h).unwrap_or(false));
 
-        // 3. ewentualny retry z innym zestawem klientów playera
-        if opts.auto_retry && opts.format != "mp3" && (result.is_err() || degraded) {
-            let fallback = "web_safari,tv,web"; // wartości zmienne w czasie - patrz README
-            if fallback != opts.player_clients {
-                if let Ok(o) = run_once(&app, &job_id, &ytdlp, aria2c, &opts, url, fallback).await {
-                    result = Ok(o);
-                }
+        // 4. ewentualny retry z innym zestawem klientów playera
+        if opts.auto_retry
+            && opts.format != "mp3"
+            && (result.is_err() || degraded)
+            && FALLBACK_CLIENTS != opts.player_clients
+        {
+            if let Ok(o) = run_once(&app, &job_id, &ytdlp, aria2c, &opts, url, FALLBACK_CLIENTS).await {
+                result = Ok(o);
             }
         }
 
-        let db = app.state::<Db>();
         match result {
             Ok(o) => {
                 let low_res = requested_h > 0
                     && o.height.map(|h| h + 1 < requested_h).unwrap_or(false);
                 let status = if low_res { "low_res" } else { "ok" };
+                if low_res {
+                    let _ = db.log("warn", "download",
+                        &format!("Niska jakość: {}p zamiast {}p dla {url}",
+                            o.height.unwrap_or(0), requested_h),
+                        Some("Zaktualizuj yt-dlp lub zmień player_client."));
+                }
                 let _ = db.insert(
                     url, o.title.as_deref(), &opts.format, &opts.quality,
                     o.filepath.as_deref(), o.filesize, status, None,
@@ -308,12 +379,17 @@ pub async fn process(app: AppHandle, opts: DownloadOpts) {
                 );
             }
             Err(e) => {
+                // Błąd ma postać „zwięzła_wiadomość\n---\npełny_traceback".
+                let full = e.to_string();
+                let concise = full.split("\n---\n").next().unwrap_or(&full).to_string();
+                let _ = db.log("error", "download",
+                    &format!("Pobieranie nieudane: {url}"), Some(&full));
                 let _ = db.insert(
-                    url, None, &opts.format, &opts.quality, None, None, "error", Some(&e.to_string()),
+                    url, None, &opts.format, &opts.quality, None, None, "error", Some(&concise),
                 );
                 let _ = app.emit(
                     "dl://error",
-                    serde_json::json!({ "id": job_id, "message": e.to_string() }),
+                    serde_json::json!({ "id": job_id, "message": concise }),
                 );
             }
         }
