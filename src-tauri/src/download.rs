@@ -52,6 +52,13 @@ struct Outcome {
 /// Mapuje (format, quality) na łańcuch selektora -f z FALLBACKAMI.
 /// Klucz odporności: każdy łańcuch kończy się "/b" (best), więc zawsze coś
 /// się pobierze, nawet gdy idealny format jest chwilowo niedostępny.
+///
+/// KLUCZOWE (YouTube): każdy łańcuch zaczyna się od preferencji `[protocol^=https]`
+/// (progresywny DASH) PRZED wariantem bez ograniczenia protokołu. Bez tego yt-dlp
+/// sortuje najwyżej formaty m3u8/HLS (wyższy bitrate/„Premium") i wybiera je do
+/// pobrania — a strumienie HLS potrafią wywalić scalanie ffmpeg
+/// (`ERROR: Postprocessing: Stream ... (copy)`), przez co pobranie spada na
+/// retry z zapasowym player_client i kończy w niższej jakości (np. 360p).
 fn build_format_selector(format: &str, quality: &str) -> (String, Option<&'static str>) {
     let h = match quality {
         "1080" => Some(1080),
@@ -60,13 +67,13 @@ fn build_format_selector(format: &str, quality: &str) -> (String, Option<&'stati
         _ => None, // "best"
     };
     match format {
-        "mp3" => ("ba/b".to_string(), None),
+        "mp3" => ("ba[protocol^=https]/ba/b".to_string(), None),
         "webm" => {
             let sel = match h {
                 Some(h) => format!(
-                    "bv*[height<={h}][ext=webm]+ba[ext=webm]/bv*[height<={h}]+ba/b[height<={h}]/bv*+ba/b"
+                    "bv*[height<={h}][ext=webm][protocol^=https]+ba[ext=webm][protocol^=https]/bv*[height<={h}][ext=webm]+ba[ext=webm]/bv*[height<={h}]+ba/b[height<={h}]/bv*+ba/b"
                 ),
-                None => "bv*[ext=webm]+ba[ext=webm]/bv*+ba/b".to_string(),
+                None => "bv*[ext=webm][protocol^=https]+ba[ext=webm][protocol^=https]/bv*[ext=webm]+ba[ext=webm]/bv*+ba/b".to_string(),
             };
             (sel, Some("webm"))
         }
@@ -74,9 +81,9 @@ fn build_format_selector(format: &str, quality: &str) -> (String, Option<&'stati
         _ => {
             let sel = match h {
                 Some(h) => format!(
-                    "bv*[height<={h}][ext=mp4]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/bv*+ba/b"
+                    "bv*[height<={h}][ext=mp4][protocol^=https]+ba[ext=m4a][protocol^=https]/bv*[height<={h}][ext=mp4]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/bv*+ba/b"
                 ),
-                None => "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b".to_string(),
+                None => "bv*[ext=mp4][protocol^=https]+ba[ext=m4a][protocol^=https]/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b".to_string(),
             };
             (sel, Some("mp4"))
         }
